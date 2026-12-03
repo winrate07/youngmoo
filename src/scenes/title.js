@@ -2,6 +2,7 @@
 // 흐름: 닫힌 커튼 + "클릭하여 시작" → 커튼이 열림 → 제목과 메뉴가 나타남
 import { startPetals } from '../effects/petals.js';
 import { storage } from '../systems/storage.js';
+import { openSlots } from '../ui/slots.js';
 
 const ASSET = import.meta.env.BASE_URL + 'assets/';
 
@@ -42,7 +43,8 @@ function clockSvg() {
     </svg>`;
 }
 
-export function showTitle(stage) {
+// onNewGame(): 새로 시작, onLoad(세이브): 이어하기
+export function showTitle(stage, { onNewGame, onLoad }) {
   stage.innerHTML = `
     <section class="title-screen is-closed">
       <div class="title-bg"></div>
@@ -72,7 +74,7 @@ export function showTitle(stage) {
       </div>
 
       <p class="quote">「…또, 시작이네요. 이번엔 어떤 무대일까요?」</p>
-      <p class="version">v0.1.0</p>
+      <p class="version">v0.2.0</p>
 
       <div class="curtain left"></div>
       <div class="curtain right"></div>
@@ -93,7 +95,14 @@ export function showTitle(stage) {
   const modalLayer = screen.querySelector('.modal-layer');
   const toastEl = screen.querySelector('.toast');
 
-  startPetals(screen.querySelector('.petals'));
+  const stopPetals = startPetals(screen.querySelector('.petals'));
+  const listeners = new AbortController();
+
+  // 다른 화면으로 넘어갈 때 효과와 키보드 연결을 정리한다
+  function leave() {
+    stopPetals();
+    listeners.abort();
+  }
 
   // 저장된 게임이 없으면 '이어하기'를 비활성화
   const continueBtn = buttons.find((b) => b.dataset.id === 'continue');
@@ -146,11 +155,21 @@ export function showTitle(stage) {
       e.preventDefault();
       focusItem(selected - 1);
     }
-  });
+  }, { signal: listeners.signal });
 
   function onSelect(id) {
     if (id === 'new') openNameModal();
-    else if (id === 'continue') toast('이어하기는 세이브 기능과 함께 추가됩니다.');
+    else if (id === 'continue') {
+      lastFocus = document.activeElement;
+      openSlots(modalLayer, {
+        mode: 'load',
+        onPick: (i, data) => {
+          if (!data) return;
+          leave();
+          onLoad(data);
+        },
+      });
+    }
     else if (id === 'gallery') openGalleryModal();
     else if (id === 'settings') openSettingsModal();
   }
@@ -215,7 +234,8 @@ export function showTitle(stage) {
       }
       storage.setPlayerName(name);
       closeModal();
-      toast(`${name}, 막이 오릅니다. 프롤로그는 다음 단계에서 이어집니다.`);
+      leave();
+      onNewGame();
     });
   }
 
@@ -250,12 +270,17 @@ export function showTitle(stage) {
 
   // 갤러리: 엔딩을 보면 열리는 CG 칸
   function openGalleryModal() {
+    const seen = storage.getEndings();
     const modal = openModal(`
       <h2 class="modal-title">갤러리</h2>
       <p class="modal-desc">엔딩을 보면 장면이 열립니다.</p>
       <div class="gallery-grid">
         ${['첫 만남', '장미 정원', '진짜 이야기', '커튼콜']
-          .map((t) => `<div class="gallery-cell"><span class="lock">?</span><span class="cell-name">${t}</span></div>`)
+          .map((t) =>
+            seen.includes(t)
+              ? `<div class="gallery-cell unlocked"><span class="lock">❦</span><span class="cell-name">${t}</span></div>`
+              : `<div class="gallery-cell"><span class="lock">?</span><span class="cell-name">${t}</span></div>`,
+          )
           .join('')}
       </div>
       <div class="modal-actions">
